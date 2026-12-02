@@ -1,6 +1,7 @@
 package com.yoyolegrand.partyxpshare;
 
 import com.yoyolegrand.partyxpshare.ShareMath.Mode;
+import com.yoyolegrand.partyxpshare.team.TeamRules;
 import net.minecraftforge.common.ForgeConfigSpec;
 
 import java.util.List;
@@ -14,7 +15,6 @@ public final class Config {
     public enum Delivery { ORBS, DIRECT }
     public enum OrbMode { SPLIT, BONUS }
     public enum ModeOverride { GLOBAL, DAMAGE, EQUAL, HYBRID }
-    public enum TeamMode { OFF, TEAM_ONLY }
 
     public static final ForgeConfigSpec SPEC;
 
@@ -22,6 +22,7 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue ENABLED;
     public static final ForgeConfigSpec.ConfigValue<String> LANGUAGE;
     public static final ForgeConfigSpec.BooleanValue SHOW_MESSAGES;
+    public static final ForgeConfigSpec.BooleanValue ALLOW_OPT_OUT;
 
     // kill sharing
     public static final ForgeConfigSpec.BooleanValue KILL_ENABLED;
@@ -47,7 +48,23 @@ public final class Config {
 
     // teams (FTB Teams)
     public static final ForgeConfigSpec.BooleanValue TEAMS_ENABLED;
-    public static final ForgeConfigSpec.EnumValue<TeamMode> TEAM_MODE;
+    public static final ForgeConfigSpec.EnumValue<TeamRules.Mode> TEAM_MODE;
+    public static final ForgeConfigSpec.BooleanValue USE_BUILT_IN;
+    public static final ForgeConfigSpec.BooleanValue USE_FTB;
+    public static final ForgeConfigSpec.BooleanValue USE_VANILLA;
+
+    // built-in parties
+    public static final ForgeConfigSpec.IntValue PARTY_MAX_SIZE;
+    public static final ForgeConfigSpec.IntValue PARTY_INVITE_SECONDS;
+
+    // bosses
+    public static final ForgeConfigSpec.BooleanValue BOSS_ENABLED;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> BOSS_ENTITIES;
+    public static final ForgeConfigSpec.EnumValue<ModeOverride> BOSS_MODE;
+    public static final ForgeConfigSpec.IntValue BOSS_RADIUS;
+    public static final ForgeConfigSpec.DoubleValue BOSS_MIN_CONTRIBUTION;
+    public static final ForgeConfigSpec.DoubleValue BOSS_GROUP_BONUS_PER_PLAYER;
+    public static final ForgeConfigSpec.BooleanValue BOSS_OVERRIDE_WS;
     public static final ForgeConfigSpec.BooleanValue TEAMS_NEARBY;
     public static final ForgeConfigSpec.DoubleValue TEAMS_NEARBY_SHARE;
 
@@ -70,6 +87,9 @@ public final class Config {
                 .define("language", "en", o -> o instanceof String s && (s.equals("en") || s.equals("fr")));
         SHOW_MESSAGES = b.comment("Show '+12 XP (35% damage)' in the action bar when a kill is shared.")
                 .define("showMessages", true);
+        ALLOW_OPT_OUT = b.comment("Players may use /partyxp optout: they receive no shared XP, their kills keep the vanilla drop",
+                        "and their damage does not count in other players' shares.")
+                .define("allowOptOut", true);
         b.pop();
 
         b.comment("Kill sharing: when a mob dies, its XP is split between the players who hurt it.").push("killSharing");
@@ -119,14 +139,18 @@ public final class Config {
                 .defineInRange("radius", 16, 1, 256);
         b.pop();
 
-        b.comment("FTB Teams compatibility (only used when FTB Teams is installed).",
+        b.comment("Teams: who counts as a teammate. Two players are teammates as soon as one active source says so:",
+                "built-in parties (/partyxp party), FTB Teams parties (if installed; personal teams do not count) and vanilla /team.",
                 "Applies to kill sharing, orb sharing and the Wave Survivor support share.").push("teams");
-        TEAMS_ENABLED = b.define("enabled", true);
-        TEAM_MODE = b.comment("OFF       = everybody who helped shares the XP (no team check)",
-                        "TEAM_ONLY = only players in the same team as the killer share the XP; other players are ignored.",
-                        "            A player without a team shares with nobody. If the killer is not a player (fire, arrow, pet...),",
-                        "            the player who dealt the most damage is used as the reference.")
-                .defineEnum("mode", TeamMode.TEAM_ONLY);
+        TEAMS_ENABLED = b.comment("Master switch for every team feature.").define("enabled", true);
+        USE_BUILT_IN = b.comment("Use Party XP Share's own parties (/partyxp party create, invite...).").define("useBuiltInParties", true);
+        USE_FTB = b.comment("Use FTB Teams parties (only when FTB Teams is installed).").define("useFtbTeams", true);
+        USE_VANILLA = b.comment("Use vanilla scoreboard teams (/team).").define("useVanillaTeams", true);
+        TEAM_MODE = b.comment("AUTO      = the killer has a group -> only teammates share; no group -> everybody who helped shares",
+                        "TEAM_ONLY = only players in the same group as the killer share; a player without a group shares with nobody",
+                        "OFF       = everybody who helped shares the XP (no team check)",
+                        "If the killer is not a player (fire, arrow, pet...), the player who dealt the most damage is the reference.")
+                .defineEnum("mode", TeamRules.Mode.AUTO);
         TEAMS_NEARBY = b.comment("Party share: when a mob dies, the killer's FTB teammates within the share radius get a share",
                         "even if they did not hit it (minContributionPercent does not apply to them).",
                         "A kill with a teammate nearby is therefore never a solo kill.")
@@ -135,6 +159,27 @@ public final class Config {
                         "EQUAL: ignored, each of them gets a full equal share.",
                         "In Wave Survivor hordes it replaces the support share for teammates.")
                 .defineInRange("teammateSharePercent", 25.0, 0.0, 100.0);
+        b.pop();
+
+        b.comment("Built-in parties: /partyxp party create [name], invite <player>, accept, decline, leave, kick <player>, info.").push("party");
+        PARTY_MAX_SIZE = b.comment("Maximum number of players in a party.").defineInRange("maxSize", 8, 2, 100);
+        PARTY_INVITE_SECONDS = b.comment("An invitation expires after this many seconds.").defineInRange("inviteSeconds", 60, 10, 3600);
+        b.pop();
+
+        b.comment("Special rules for bosses. The Ender Dragon is never handled here: its XP appears directly as orbs,",
+                "so it is only shared by orb sharing (when enabled).").push("bosses");
+        BOSS_ENABLED = b.define("enabled", true);
+        BOSS_ENTITIES = b.comment("Mobs treated as bosses. Entity ids or tags.")
+                .defineListAllowEmpty("bossEntities", List.of("#forge:bosses", "minecraft:wither", "minecraft:elder_guardian", "minecraft:warden"),
+                        o -> o instanceof String);
+        BOSS_MODE = b.comment("Mode for bosses. GLOBAL = same as killSharing.mode.").defineEnum("mode", ModeOverride.EQUAL);
+        BOSS_RADIUS = b.comment("Share radius for bosses. 0 = no limit.").defineInRange("shareRadius", 96, 0, 1024);
+        BOSS_MIN_CONTRIBUTION = b.comment("Minimum contribution for bosses. -1 = same as killSharing.")
+                .defineInRange("minContributionPercent", 0.0, -1.0, 100.0);
+        BOSS_GROUP_BONUS_PER_PLAYER = b.comment("Group bonus per extra participant for bosses. -1 = same as killSharing.")
+                .defineInRange("groupBonusPerPlayerPercent", -1.0, -1.0, 100.0);
+        BOSS_OVERRIDE_WS = b.comment("false = a Wave Survivor horde boss uses the [waveSurvivor] rules; true = it uses these boss rules.")
+                .define("overrideWaveSurvivor", false);
         b.pop();
 
         b.comment("Wave Survivor compatibility (only used when Wave Survivor is installed).",

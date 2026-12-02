@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0 — Parties for everyone
+
+- **Built-in parties**, no other mod needed: `/partyxp party create [name]`, `invite <player>` (clickable Accept / Decline, expires after 60 s), `accept`, `decline`, `leave`, `kick <player>` (leader only), `info`.
+  - Max size `[party] maxSize` (8). When the leader leaves, the next member leads; an empty party is deleted. Saved with the world.
+- **Three team sources**: built-in parties, FTB Teams parties (the personal team no longer counts) and vanilla `/team`.
+  Two players are teammates as soon as one source says so. Each source can be turned off (`useBuiltInParties`, `useFtbTeams`, `useVanillaTeams`).
+- **New `AUTO` team mode** (default for new configs): if the killer has a group, only teammates share; otherwise everybody who helped shares.
+  `TEAM_ONLY` (strict) and `OFF` are still available. Existing configs keep their current mode (`TEAM_ONLY` for configs created by 1.1 / 1.2).
+- **Party share and the teammate share now work with every source**, not only FTB Teams.
+- **Boss rules** (`[bosses]`): Wither, Elder Guardian, Warden and `#forge:bosses` use `EQUAL` shares, a 96-block radius and no minimum by default.
+  Wave Survivor horde bosses keep the horde rules unless `overrideWaveSurvivor = true`. Action bar: `(boss · equal share)`.
+  The Ender Dragon drops its XP directly as orbs: it is only shared by orb sharing.
+- **Presets**: `/partyxp preset casual|fair|competitive` (operators) applies a set of options and shows what changed; `/partyxp preset list`.
+- **Statistics**: `/partyxp stats` (XP received, XP given to others on your kills, shared kills, top 3 partners); operators: `/partyxp stats <player>`, `/partyxp stats reset <player|all>`.
+- **Opt-out**: `/partyxp optout` / `optin`. An opted-out player receives no shared XP, keeps the vanilla drop on their kills and their damage does not count for others. `general.allowOptOut` lets operators forbid it.
+- `/partyxp` shows the team sources, your group, the boss rules and whether you opted out.
+
 ## 1.2.0 — Party share
 
 - **Nearby teammates now get a share** (FTB Teams, new option `[teams] includeNearbyTeammates`, on by default):

@@ -79,11 +79,12 @@ public final class XpUtil {
     /** Blacklist / whitelist check (entity ids or #tags). */
     public static boolean isShareable(EntityType<?> type) {
         List<? extends String> white = Config.WHITELIST.get();
-        if (!white.isEmpty() && !matches(type, white)) return false;
-        return !matches(type, Config.BLACKLIST.get());
+        if (!white.isEmpty() && !matchesAny(type, white)) return false;
+        return !matchesAny(type, Config.BLACKLIST.get());
     }
 
-    private static boolean matches(EntityType<?> type, List<? extends String> list) {
+    /** True when the entity type matches one of the entity ids or #tags of the list. */
+    public static boolean matchesAny(EntityType<?> type, List<? extends String> list) {
         if (list.isEmpty()) return false;
         ResourceLocation id = ForgeRegistries.ENTITY_TYPES.getKey(type);
         for (String s : list) {

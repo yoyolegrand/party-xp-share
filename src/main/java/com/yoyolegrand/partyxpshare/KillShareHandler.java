@@ -1,11 +1,15 @@
 package com.yoyolegrand.partyxpshare;
 
 import com.yoyolegrand.partyxpshare.ShareMath.Mode;
-import com.yoyolegrand.partyxpshare.compat.FtbTeamsCompat;
+import com.yoyolegrand.partyxpshare.ShareMath.Rules;
 import com.yoyolegrand.partyxpshare.compat.WaveSurvivorCompat;
+import com.yoyolegrand.partyxpshare.data.PlayerShareData;
+import com.yoyolegrand.partyxpshare.team.TeamRules;
+import com.yoyolegrand.partyxpshare.team.Teams;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.event.entity.living.LivingExperienceDropEvent;
@@ -40,14 +44,20 @@ public final class KillShareHandler {
         MinecraftServer server = mob.getServer();
         if (server == null) return;
 
+        UUID killer = event.getAttackingPlayer() instanceof ServerPlayer kp ? kp.getUUID() : null;
+        if (PlayerShareData.optedOut(server, killer)) return;   // an opted-out killer keeps the vanilla drop
+
         boolean horde = WaveSurvivorCompat.isHordeMob(mob);
-        ShareMath.Settings settings = settings(horde);
-        int radius = horde ? Config.WS_RADIUS.get() : Config.SHARE_RADIUS.get();
+        Rules rules = ShareMath.pickRules(horde, isBoss(mob.getType()), Config.BOSS_OVERRIDE_WS.get());
+        ShareMath.Settings settings = settings(rules);
+        int radius = switch (rules) {
+            case HORDE -> Config.WS_RADIUS.get();
+            case BOSS -> Config.BOSS_RADIUS.get();
+            case GLOBAL -> Config.SHARE_RADIUS.get();
+        };
         double r2 = (double) radius * radius;
         long timeout = Config.CONTRIBUTION_TIMEOUT.get() * 20L;
         long now = DamageTracker.now();
-
-        UUID killer = event.getAttackingPlayer() instanceof ServerPlayer kp ? kp.getUUID() : null;
 
         List<ShareMath.Participant> participants = new ArrayList<>();
         Set<UUID> hitters = new HashSet<>(record.keySet());
@@ -59,30 +69,33 @@ public final class KillShareHandler {
             if (radius > 0 && p.distanceToSqr(mob) > r2) continue;
             participants.add(new ShareMath.Participant(p.getUUID(), c.damage, p.getUUID().equals(killer)));
         }
+        // Opted-out players: no share, and their damage does not count.
+        participants = ShareMath.withoutOptedOut(participants, id -> PlayerShareData.optedOut(server, id));
 
-        // FTB Teams reference: the killer, or the top damage dealer.
+        // Team reference: the killer, or the top damage dealer.
         UUID ref = ShareMath.teamReference(participants, killer);
-        // FTB Teams (TEAM_ONLY): only the reference's teammates share; the others are ignored (damage and share).
-        UUID teamRef = FtbTeamsCompat.active() ? ref : null;
-        if (teamRef != null) participants = ShareMath.sameTeamOnly(participants, teamRef, FtbTeamsCompat::sameTeam);
+        List<TeamRules.Source> sources = Teams.sources();
+        boolean teamOnly = Teams.teamOnly(sources, ref);   // TEAM_ONLY, or AUTO with a group
+        if (teamOnly) participants = ShareMath.sameTeamOnly(participants, ref, (a, b) -> Teams.together(sources, a, b));
 
         List<ServerPlayer> near = null;
         // Party share: the reference's teammates in range get a share even without hitting.
         List<UUID> teammates = List.of();
-        if (ref != null && FtbTeamsCompat.nearbyTeammates()) {
+        if (ref != null && Teams.enabled() && Config.TEAMS_NEARBY.get() && TeamRules.hasGroup(sources, ref)) {
             near = XpUtil.playersNear(mob, radius);
             List<UUID> ids = new ArrayList<>();
-            for (ServerPlayer p : near) ids.add(p.getUUID());
-            teammates = ShareMath.nearbyTeammates(ids, ref, FtbTeamsCompat::sameTeam);
+            for (ServerPlayer p : near) if (!PlayerShareData.optedOut(server, p.getUUID())) ids.add(p.getUUID());
+            teammates = ShareMath.nearbyTeammates(ids, ref, (a, b) -> Teams.together(sources, a, b));
         }
 
         List<UUID> supporters = new ArrayList<>();
-        if (horde && settings.supportSharePercent() > 0) {
+        if (rules == Rules.HORDE && settings.supportSharePercent() > 0) {
             if (near == null) near = XpUtil.playersNear(mob, radius);
             for (ServerPlayer p : near) {
-                if (hitters.contains(p.getUUID()) || teammates.contains(p.getUUID())) continue;
-                if (teamRef != null && !FtbTeamsCompat.sameTeam(teamRef, p.getUUID())) continue;
-                supporters.add(p.getUUID());
+                UUID id = p.getUUID();
+                if (hitters.contains(id) || teammates.contains(id) || PlayerShareData.optedOut(server, id)) continue;
+                if (teamOnly && !Teams.together(sources, ref, id)) continue;
+                supporters.add(id);
             }
         }
 
@@ -91,35 +104,44 @@ public final class KillShareHandler {
 
         event.setDroppedExperience(0);
         Config.Delivery delivery = Config.DELIVERY.get();
-        boolean messages = Config.SHOW_MESSAGES.get() && !(horde && Config.WS_HIDE_MESSAGES.get());
+        boolean messages = Config.SHOW_MESSAGES.get() && !(rules == Rules.HORDE && Config.WS_HIDE_MESSAGES.get());
         for (ShareMath.Share s : shares) {
             ServerPlayer p = player(server, s.id());
             if (p == null || s.xp() <= 0) continue;
             XpUtil.deliver(p, s.xp(), delivery);
-            if (messages) p.displayClientMessage(message(s, settings.mode()), true);
+            if (messages) p.displayClientMessage(message(s, settings.mode(), rules == Rules.BOSS), true);
         }
+        PlayerShareData.get(server).recordKill(killer, shares);
     }
 
     private static ServerPlayer player(MinecraftServer server, UUID id) {
         return server.getPlayerList().getPlayer(id);
     }
 
-    static ShareMath.Settings settings(boolean horde) {
+    static boolean isBoss(EntityType<?> type) {
+        return Config.BOSS_ENABLED.get() && XpUtil.matchesAny(type, Config.BOSS_ENTITIES.get());
+    }
+
+    static ShareMath.Settings settings(Rules rules) {
         Mode mode = Config.MODE.get();
         double minContribution = Config.MIN_CONTRIBUTION.get();
         double groupPer = Config.GROUP_BONUS_PER_PLAYER.get();
         double support = 0;
-        if (horde) {
+        if (rules == Rules.HORDE) {
             if (Config.WS_MODE.get() != Config.ModeOverride.GLOBAL) mode = Mode.valueOf(Config.WS_MODE.get().name());
             if (Config.WS_MIN_CONTRIBUTION.get() >= 0) minContribution = Config.WS_MIN_CONTRIBUTION.get();
             if (Config.WS_GROUP_BONUS_PER_PLAYER.get() >= 0) groupPer = Config.WS_GROUP_BONUS_PER_PLAYER.get();
             support = Config.WS_SUPPORT_SHARE.get();
+        } else if (rules == Rules.BOSS) {
+            if (Config.BOSS_MODE.get() != Config.ModeOverride.GLOBAL) mode = Mode.valueOf(Config.BOSS_MODE.get().name());
+            if (Config.BOSS_MIN_CONTRIBUTION.get() >= 0) minContribution = Config.BOSS_MIN_CONTRIBUTION.get();
+            if (Config.BOSS_GROUP_BONUS_PER_PLAYER.get() >= 0) groupPer = Config.BOSS_GROUP_BONUS_PER_PLAYER.get();
         }
         return new ShareMath.Settings(mode, Config.KILLER_BONUS.get(), minContribution, groupPer,
                 Config.GROUP_BONUS_MAX.get(), support, Config.TEAMS_NEARBY_SHARE.get());
     }
 
-    private static Component message(ShareMath.Share s, Mode mode) {
+    private static Component message(ShareMath.Share s, Mode mode, boolean boss) {
         boolean fr = Config.fr();
         String detail = switch (s.kind()) {
             case SUPPORT -> fr ? "soutien" : "support";
@@ -129,6 +151,7 @@ public final class KillShareHandler {
                     ? (fr ? "part égale" : "equal share")
                     : Math.round(s.damagePercent()) + (fr ? "% des dégâts" : "% damage");
         };
+        if (boss) detail = "boss · " + detail;
         return Component.literal("§a+" + s.xp() + " XP §7(" + detail + ")");
     }
 }

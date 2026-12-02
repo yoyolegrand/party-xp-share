@@ -27,7 +27,10 @@ public class PartyXpShare {
         MinecraftForge.EVENT_BUS.register(new KillShareHandler());
         MinecraftForge.EVENT_BUS.register(new OrbShareHandler());
         MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> PartyXpCommand.register(e.getDispatcher()));
-        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> DamageTracker.clear());
+        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> {
+            DamageTracker.clear();
+            com.yoyolegrand.partyxpshare.team.Parties.clearInvites();
+        });
     }
 
     private void setup(FMLCommonSetupEvent event) {

@@ -185,6 +185,23 @@ public final class ShareMath {
         return out;
     }
 
+    /** Which rules apply to a kill. */
+    public enum Rules { GLOBAL, HORDE, BOSS }
+
+    /** Priority: Wave Survivor horde mob > boss > global (a horde boss uses the boss rules only if bossOverridesHorde). */
+    public static Rules pickRules(boolean horde, boolean boss, boolean bossOverridesHorde) {
+        if (boss && (!horde || bossOverridesHorde)) return Rules.BOSS;
+        if (horde) return Rules.HORDE;
+        return Rules.GLOBAL;
+    }
+
+    /** Removes the opted-out players (they neither receive XP nor count in the damage total). */
+    public static List<Participant> withoutOptedOut(List<Participant> participants, java.util.function.Predicate<UUID> optedOut) {
+        List<Participant> out = new ArrayList<>();
+        for (Participant p : participants) if (!optedOut.test(p.id())) out.add(p);
+        return out;
+    }
+
     public static int randomRound(double value, Random rng) {
         if (value <= 0) return 0;
         double floor = Math.floor(value);

@@ -1,6 +1,8 @@
 package com.yoyolegrand.partyxpshare;
 
-import com.yoyolegrand.partyxpshare.compat.FtbTeamsCompat;
+import com.yoyolegrand.partyxpshare.data.PlayerShareData;
+import com.yoyolegrand.partyxpshare.team.TeamRules;
+import com.yoyolegrand.partyxpshare.team.Teams;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraftforge.event.TickEvent;
@@ -29,24 +31,34 @@ public final class OrbShareHandler {
         if (!(event.getEntity() instanceof ServerPlayer picker) || !XpUtil.canReceive(picker)) return;
         ExperienceOrb orb = event.getOrb();
         if (orb.getPersistentData().getBoolean(XpUtil.SHARED_TAG)) return;
+        var server = picker.getServer();
+        if (PlayerShareData.optedOut(server, picker.getUUID())) return;
 
         int value = PENDING.getOrDefault(orb, orb.value);
         if (value <= 0) return;
 
         List<ServerPlayer> others = XpUtil.playersNear(picker, Config.ORB_RADIUS.get());
         others.remove(picker);
-        if (FtbTeamsCompat.active()) others.removeIf(p -> !FtbTeamsCompat.sameTeam(picker.getUUID(), p.getUUID()));
+        others.removeIf(p -> PlayerShareData.optedOut(server, p.getUUID()));
+        List<TeamRules.Source> sources = Teams.sources();
+        if (Teams.teamOnly(sources, picker.getUUID())) others.removeIf(p -> !Teams.together(sources, picker.getUUID(), p.getUUID()));
         if (others.isEmpty()) return;
 
         if (Config.ORB_MODE.get() == Config.OrbMode.SPLIT) {
             double each = (double) value / (others.size() + 1);
-            for (ServerPlayer p : others) XpUtil.giveWithMending(p, ShareMath.randomRound(each, RNG));
+            for (ServerPlayer p : others) give(p, ShareMath.randomRound(each, RNG));
             PENDING.putIfAbsent(orb, value);
             orb.value = ShareMath.randomRound(each, RNG);   // the picker's part goes through the vanilla pickup (Mending included)
         } else {
             double each = value * Config.ORB_BONUS.get() / 100.0;
-            for (ServerPlayer p : others) XpUtil.giveWithMending(p, ShareMath.randomRound(each, RNG));
+            for (ServerPlayer p : others) give(p, ShareMath.randomRound(each, RNG));
         }
+    }
+
+    private static void give(ServerPlayer p, int xp) {
+        if (xp <= 0) return;
+        XpUtil.giveWithMending(p, xp);
+        if (p.getServer() != null) PlayerShareData.get(p.getServer()).recordOrb(p.getUUID(), xp);
     }
 
     @SubscribeEvent

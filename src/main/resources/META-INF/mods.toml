@@ -13,7 +13,7 @@ authors="${mod_authors}"
 # Server-side only: players without the mod can still join.
 displayTest="IGNORE_ALL_VERSION"
 description='''
-Share mob XP with everyone who helped kill it.
+Share mob XP with everyone who helped kill it, and with your party.
 
 - DAMAGE: XP split by the share of damage each player dealt.
 - EQUAL: XP split evenly between every participant.
@@ -21,7 +21,8 @@ Share mob XP with everyone who helped kill it.
 - Optional orb sharing: picked-up XP orbs are shared with nearby players.
 - Minimum contribution, share radius, group bonus, pets, mob filters, Mending support.
 - Edit everything in config/partyxpshare-common.toml or in game with /partyxp.
-- Optional FTB Teams support: share XP with your teammates only, including nearby teammates who did not hit the mob.
+- Parties: built-in /partyxp party, FTB Teams parties or vanilla /team. Nearby teammates get a share even without hitting.
+- Boss rules (equal shares by default), presets (casual / fair / competitive), statistics and opt-out.
 - Summons from other mods (Iron's Spells...) count for their caster.
 - Built-in compatibility with Wave Survivor hordes.
 - Only vanilla XP is shared: skill XP from mods like Project MMO is not affected.
